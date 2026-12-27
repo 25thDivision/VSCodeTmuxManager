@@ -1,12 +1,12 @@
 {
   "name": "vscode-tmux-manager",
-  "displayName": "vscode-tmux-manager",
+  "displayName": "VSCodeTmuxManager",
   "description": "A simple extension to view and attach to running tmux sessions from the VS Code sidebar.",
-  "version": "0.2.0",
-  "publisher": "ZeroRegister",
+  "version": "0.3.0",
+  "publisher": "25thDivision",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ZeroRegister/vscode-tmux-manager.git"
+    "url": "https://github.com/25thDivision/VSCodeTmuxManager.git"
   },
   "engines": {
     "vscode": "^1.85.0"
