@@ -68,9 +68,9 @@ class TmuxService {
     async getTmuxData() {
         try {
             const [sessionsOutput, windowsOutput, panesOutput] = await Promise.all([
-                this.tmux(['list-sessions', '-F', '#{session_id}:#{session_name}:#{session_attached}:#{session_created}:#{session_activity}']),
-                this.tmux(['list-windows', '-a', '-F', '#{session_id}:#{window_id}:#{window_index}:#{window_name}:#{window_active}']),
-                this.tmux(['list-panes', '-a', '-F', '#{session_id}:#{window_id}:#{pane_id}:#{pane_index}:#{pane_current_command}:#{pane_current_path}:#{pane_active}:#{pane_pid}'])
+                this.tmux(['list-sessions', '-F', '#{session_id}:#{session_attached}:#{session_created}:#{session_activity}:#{session_name}']),
+                this.tmux(['list-windows', '-a', '-F', '#{session_id}:#{window_id}:#{window_index}:#{window_active}:#{window_name}']),
+                this.tmux(['list-panes', '-a', '-F', '#{session_id}:#{window_id}:#{pane_id}:#{pane_index}:#{pane_active}:#{pane_pid}:#{pane_current_command}:#{pane_current_path}'])
             ]);
             return this.parseTmuxData(sessionsOutput.stdout, windowsOutput.stdout, panesOutput.stdout);
         }
@@ -89,7 +89,10 @@ class TmuxService {
         const sessionsMap = new Map();
         if (sessionsData) {
             sessionsData.trim().split('\n').forEach(line => {
-                const [id, name, attached, created, activity] = line.split(':');
+                // Fixed fields come first; the name is last and may itself contain ':'
+                const parts = line.split(':');
+                const [id, attached, created, activity] = parts;
+                const name = parts.slice(4).join(':');
                 if (id) {
                     sessionsMap.set(id, {
                         id,
@@ -108,7 +111,9 @@ class TmuxService {
             panesData.trim().split('\n').forEach(line => {
                 const parts = line.split(':');
                 if (parts.length >= 8) {
-                    const [sessionId, windowId, paneId, paneIndex, paneCommand, currentPath, isActive, pid] = parts;
+                    // 6 fixed fields, then the command; the rest is the path and may contain ':'
+                    const [sessionId, windowId, paneId, paneIndex, isActive, pid, paneCommand] = parts;
+                    const currentPath = parts.slice(7).join(':');
                     if (!panesByWindow.has(windowId)) {
                         panesByWindow.set(windowId, []);
                     }
@@ -131,7 +136,10 @@ class TmuxService {
         const windowsBySession = new Map();
         if (windowsData) {
             windowsData.trim().split('\n').forEach(line => {
-                const [sessionId, windowId, windowIndex, windowName, isActive] = line.split(':');
+                // 4 fixed fields; the rest is the window name and may contain ':'
+                const parts = line.split(':');
+                const [sessionId, windowId, windowIndex, isActive] = parts;
+                const windowName = parts.slice(4).join(':');
                 if (sessionId && windowId) {
                     if (!windowsBySession.has(sessionId)) {
                         windowsBySession.set(sessionId, []);
