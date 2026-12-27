@@ -100,7 +100,7 @@ class TmuxSessionProvider {
                 }
                 // Need to find the session to check if it's attached
                 const sessions = await this.tmuxService.getTmuxTree();
-                const session = sessions.find(s => s.name === element.window.sessionName);
+                const session = sessions.find(s => s.id === element.window.sessionId);
                 const sessionAttached = session?.isAttached || false;
                 return element.window.panes.map(pane => new TmuxPaneTreeItem(pane, this.extensionPath, sessionAttached, element.window.isActive));
             }

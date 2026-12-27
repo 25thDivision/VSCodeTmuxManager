@@ -2,6 +2,13 @@ import * as vscode from 'vscode';
 import { TmuxSessionProvider, TmuxSessionTreeItem, TmuxWindowTreeItem, TmuxPaneTreeItem } from './treeProvider';
 import { TmuxService } from './tmuxService';
 
+function buildAttachCommand(sessionId: string): string | undefined {
+    if (!/^\$\d+$/.test(sessionId)) {
+        return undefined;
+    }
+    return `tmux attach -t '${sessionId}'`;
+}
+
 export function activate(context: vscode.ExtensionContext) {
     const tmuxService = new TmuxService();
     const tmuxSessionProvider = new TmuxSessionProvider(tmuxService, context.extensionPath);
@@ -15,38 +22,36 @@ export function activate(context: vscode.ExtensionContext) {
         }
 
         let sessionName: string;
+        let sessionId: string;
         let itemType: 'session' | 'window' | 'pane' = 'session';
 
         if (item instanceof TmuxSessionTreeItem) {
-            if (!item.session || !item.session.name) {
+            if (!item.session || !item.session.name || !item.session.id) {
                 vscode.window.showErrorMessage('Invalid session data');
                 return;
             }
             sessionName = item.session.name;
+            sessionId = item.session.id;
             itemType = 'session';
         } else if (item instanceof TmuxWindowTreeItem) {
-            if (!item.window || !item.window.sessionName) {
+            if (!item.window || !item.window.sessionName || !item.window.sessionId || !item.window.id) {
                 vscode.window.showErrorMessage('Invalid window data');
                 return;
             }
             sessionName = item.window.sessionName;
+            sessionId = item.window.sessionId;
             itemType = 'window';
         } else if (item instanceof TmuxPaneTreeItem) {
-            if (!item.pane || !item.pane.sessionName) {
+            if (!item.pane || !item.pane.sessionName || !item.pane.sessionId || !item.pane.windowId || !item.pane.id) {
                 vscode.window.showErrorMessage('Invalid pane data');
                 return;
             }
             sessionName = item.pane.sessionName;
+            sessionId = item.pane.sessionId;
             itemType = 'pane';
         } else {
-            // Fallback for unknown item types
-            const fallbackItem = item as any;
-            if (fallbackItem && typeof fallbackItem.label === 'string') {
-                sessionName = fallbackItem.label;
-            } else {
-                vscode.window.showErrorMessage('Unknown item type for attach operation');
-                return;
-            }
+            vscode.window.showErrorMessage('Unknown item type for attach operation');
+            return;
         }
 
         const existingTerminal = vscode.window.terminals.find(t => t.name === sessionName);
@@ -60,21 +65,26 @@ export function activate(context: vscode.ExtensionContext) {
             
             if (itemType === 'window') {
                 const windowItem = item as TmuxWindowTreeItem;
-                await tmuxService.selectWindow(windowItem.window.sessionName, windowItem.window.index);
+                await tmuxService.selectWindow(windowItem.window.id);
                 vscode.window.showInformationMessage(`Switched to window ${windowItem.window.index}:${windowItem.window.name}`);
             } else if (itemType === 'pane') {
                 const paneItem = item as TmuxPaneTreeItem;
                 // First select the window, then the pane
-                await tmuxService.selectWindow(paneItem.pane.sessionName, paneItem.pane.windowIndex);
-                await tmuxService.selectPane(paneItem.pane.sessionName, paneItem.pane.windowIndex, paneItem.pane.index);
+                await tmuxService.selectWindow(paneItem.pane.windowId);
+                await tmuxService.selectPane(paneItem.pane.id);
                 vscode.window.showInformationMessage(`Switched to pane ${paneItem.pane.index} in window ${paneItem.pane.windowIndex}`);
             } else {
                 vscode.window.showInformationMessage(`Attached to session "${sessionName}"`);
             }
         } else {
             // No existing terminal, create new one and attach
+            const attachCmd = buildAttachCommand(sessionId);
+            if (!attachCmd) {
+                vscode.window.showErrorMessage('Invalid session ID for attach operation');
+                return;
+            }
             const terminal = vscode.window.createTerminal(sessionName);
-            terminal.sendText(`tmux attach -t "${sessionName}"`);
+            terminal.sendText(attachCmd);
             terminal.show();
             
             // Wait a bit for the attach to complete, then switch to specific target
@@ -82,13 +92,13 @@ export function activate(context: vscode.ExtensionContext) {
             
             if (itemType === 'window') {
                 const windowItem = item as TmuxWindowTreeItem;
-                await tmuxService.selectWindow(windowItem.window.sessionName, windowItem.window.index);
+                await tmuxService.selectWindow(windowItem.window.id);
                 vscode.window.showInformationMessage(`Attached to session "${sessionName}" and switched to window ${windowItem.window.index}:${windowItem.window.name}`);
             } else if (itemType === 'pane') {
                 const paneItem = item as TmuxPaneTreeItem;
                 // First select the window, then the pane
-                await tmuxService.selectWindow(paneItem.pane.sessionName, paneItem.pane.windowIndex);
-                await tmuxService.selectPane(paneItem.pane.sessionName, paneItem.pane.windowIndex, paneItem.pane.index);
+                await tmuxService.selectWindow(paneItem.pane.windowId);
+                await tmuxService.selectPane(paneItem.pane.id);
                 vscode.window.showInformationMessage(`Attached to session "${sessionName}" and switched to pane ${paneItem.pane.index} in window ${paneItem.pane.windowIndex}`);
             } else {
                 vscode.window.showInformationMessage(`Attached to session "${sessionName}"`);
@@ -107,7 +117,7 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
     const renameCommand = vscode.commands.registerCommand('vscode-tmux-manager.rename', async (item: TmuxSessionTreeItem) => {
-        if (!item || !item.session || !item.session.name) {
+        if (!item || !item.session || !item.session.name || !item.session.id) {
             vscode.window.showErrorMessage('Invalid session data for rename operation');
             return;
         }
@@ -121,13 +131,13 @@ export function activate(context: vscode.ExtensionContext) {
         });
 
         if (newName && newName !== oldName) {
-            await tmuxService.renameSession(oldName, newName);
+            await tmuxService.renameSession(item.session, newName);
             tmuxSessionProvider.refresh();
         }
     });
 
     const renameWindowCommand = vscode.commands.registerCommand('vscode-tmux-manager.renameWindow', async (item: TmuxWindowTreeItem) => {
-        if (!item || !item.window || !item.window.sessionName || !item.window.index) {
+        if (!item || !item.window || !item.window.sessionName || !item.window.index || !item.window.id) {
             vscode.window.showErrorMessage('Invalid window data for rename operation');
             return;
         }
@@ -151,7 +161,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         if (newName && newName !== oldName) {
             try {
-                await tmuxService.renameWindow(sessionName, index, newName);
+                await tmuxService.renameWindow(item.window, newName);
                 tmuxSessionProvider.refresh();
             } catch (error) {
                 // Error is already shown by the service
@@ -178,10 +188,15 @@ export function activate(context: vscode.ExtensionContext) {
 
         if (newName) {
             try {
-                await tmuxService.newSession(newName);
+                const newSessionId = await tmuxService.newSession(newName);
                 tmuxSessionProvider.refresh();
+                const attachCmd = buildAttachCommand(newSessionId);
+                if (!attachCmd) {
+                    vscode.window.showErrorMessage('Invalid session ID for attach operation');
+                    return;
+                }
                 const terminal = vscode.window.createTerminal(newName);
-                terminal.sendText(`tmux attach -t "${newName}"`);
+                terminal.sendText(attachCmd);
                 terminal.show();
             } catch (error) {
                 // Error is already shown by the service
@@ -190,7 +205,7 @@ export function activate(context: vscode.ExtensionContext) {
     });
 
     const deleteCommand = vscode.commands.registerCommand('vscode-tmux-manager.delete', async (item: TmuxSessionTreeItem) => {
-        if (!item || !item.session || !item.session.name) {
+        if (!item || !item.session || !item.session.name || !item.session.id) {
             vscode.window.showErrorMessage('Invalid session data for delete operation');
             return;
         }
@@ -204,7 +219,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
 
         if (confirmation === 'Delete') {
-            await tmuxService.deleteSession(sessionName);
+            await tmuxService.deleteSession(item.session);
             tmuxSessionProvider.refresh();
         }
     });
@@ -217,7 +232,7 @@ export function activate(context: vscode.ExtensionContext) {
         
         const { sessionName, index, name } = item.window;
         
-        if (!sessionName || !index) {
+        if (!sessionName || !index || !item.window.id) {
             vscode.window.showErrorMessage('Missing window information');
             return;
         }
@@ -228,7 +243,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
 
         if (confirmation === 'Kill Window') {
-            await tmuxService.killWindow(sessionName, index);
+            await tmuxService.killWindow(item.window);
             tmuxSessionProvider.refresh();
         }
     });
@@ -241,7 +256,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         const { sessionName, windowIndex, index, command } = item.pane;
         
-        if (!sessionName || !windowIndex || !index) {
+        if (!sessionName || !windowIndex || !index || !item.pane.id) {
             vscode.window.showErrorMessage('Missing pane information');
             return;
         }
@@ -253,13 +268,13 @@ export function activate(context: vscode.ExtensionContext) {
         );
 
         if (confirmation === 'Kill Pane') {
-            await tmuxService.killPane(sessionName, windowIndex, index);
+            await tmuxService.killPane(item.pane);
             tmuxSessionProvider.refresh();
         }
     });
 
     const newWindowCommand = vscode.commands.registerCommand('vscode-tmux-manager.newWindow', async (item: TmuxSessionTreeItem) => {
-        if (!item || !item.session || !item.session.name) {
+        if (!item || !item.session || !item.session.name || !item.session.id) {
             vscode.window.showErrorMessage('Invalid session data for new window operation');
             return;
         }
@@ -284,7 +299,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         try {
             const finalWindowName = windowName.trim() || undefined; // Use undefined for empty string
-            await tmuxService.newWindow(sessionName, finalWindowName);
+            await tmuxService.newWindow(item.session, finalWindowName);
             tmuxSessionProvider.refresh();
         } catch (error) {
             // Error is already shown by the service
@@ -298,13 +313,12 @@ export function activate(context: vscode.ExtensionContext) {
         }
         
         const { sessionName, windowIndex, index } = item.pane;
-        if (!sessionName || !windowIndex || !index) {
+        if (!sessionName || !windowIndex || !index || !item.pane.id) {
             vscode.window.showErrorMessage('Missing pane information for split');
             return;
         }
         
-        const targetPane = `${sessionName}:${windowIndex}.${index}`;
-        await tmuxService.splitPane(targetPane, 'h');
+        await tmuxService.splitPane(item.pane, 'h');
         tmuxSessionProvider.refresh();
     });
 
@@ -315,18 +329,17 @@ export function activate(context: vscode.ExtensionContext) {
         }
         
         const { sessionName, windowIndex, index } = item.pane;
-        if (!sessionName || !windowIndex || !index) {
+        if (!sessionName || !windowIndex || !index || !item.pane.id) {
             vscode.window.showErrorMessage('Missing pane information for split');
             return;
         }
         
-        const targetPane = `${sessionName}:${windowIndex}.${index}`;
-        await tmuxService.splitPane(targetPane, 'v');
+        await tmuxService.splitPane(item.pane, 'v');
         tmuxSessionProvider.refresh();
     });
 
     const inlineNewWindowCommand = vscode.commands.registerCommand('vscode-tmux-manager.inline.newWindow', async (item: TmuxSessionTreeItem) => {
-        if (!item || !item.session || !item.session.name) {
+        if (!item || !item.session || !item.session.name || !item.session.id) {
             vscode.window.showErrorMessage('Invalid session data for new window operation');
             return;
         }
@@ -351,7 +364,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         try {
             const finalWindowName = windowName.trim() || undefined; // Use undefined for empty string
-            await tmuxService.newWindow(sessionName, finalWindowName);
+            await tmuxService.newWindow(item.session, finalWindowName);
             tmuxSessionProvider.refresh();
         } catch (error) {
             // Error is already shown by the service
@@ -365,7 +378,7 @@ export function activate(context: vscode.ExtensionContext) {
         }
         
         const { sessionName, windowIndex, index } = item.pane;
-        if (!sessionName || !windowIndex || !index) {
+        if (!sessionName || !windowIndex || !index || !item.pane.id) {
             vscode.window.showErrorMessage('Missing pane information for split');
             return;
         }
@@ -376,8 +389,7 @@ export function activate(context: vscode.ExtensionContext) {
 
         if (choice) {
             const direction = choice === 'Split Right' ? 'h' : 'v';
-            const targetPane = `${sessionName}:${windowIndex}.${index}`;
-            await tmuxService.splitPane(targetPane, direction);
+            await tmuxService.splitPane(item.pane, direction);
             tmuxSessionProvider.refresh();
         }
     });
