@@ -127,6 +127,52 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "vscode-tmux-manager.attach",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.rename",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.renameWindow",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.delete",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.kill-window",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.kill-pane",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.newWindow",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.splitPaneRight",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.splitPaneDown",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.inline.newWindow",
+          "when": "false"
+        },
+        {
+          "command": "vscode-tmux-manager.inline.splitPane",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "vscode-tmux-manager.new",
