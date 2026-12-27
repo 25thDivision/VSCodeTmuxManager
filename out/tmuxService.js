@@ -37,19 +37,22 @@ exports.TmuxService = void 0;
 const cp = __importStar(require("child_process"));
 const util = __importStar(require("util"));
 const vscode = __importStar(require("vscode"));
-const exec = util.promisify(cp.exec);
+const execFile = util.promisify(cp.execFile);
 class TmuxService {
     constructor() {
         this.cache = null;
         this.CACHE_DURATION = 2000; // 2 seconds
         this.tmuxInstalled = null;
     }
+    async tmux(args) {
+        return execFile('tmux', args);
+    }
     async checkTmuxInstallation() {
         if (this.tmuxInstalled !== null) {
             return this.tmuxInstalled;
         }
         try {
-            await exec('tmux -V');
+            await this.tmux(['-V']);
             this.tmuxInstalled = true;
             return true;
         }
@@ -65,9 +68,9 @@ class TmuxService {
     async getTmuxData() {
         try {
             const [sessionsOutput, windowsOutput, panesOutput] = await Promise.all([
-                exec('tmux list-sessions -F "#{session_name}:#{session_attached}:#{session_created}:#{session_activity}"'),
-                exec('tmux list-windows -a -F "#{session_name}:#{window_index}:#{window_name}:#{window_active}"'),
-                exec('tmux list-panes -a -F "#{session_name}:#{window_index}:#{pane_index}:#{pane_current_command}:#{pane_current_path}:#{pane_active}:#{pane_pid}"')
+                this.tmux(['list-sessions', '-F', '#{session_id}:#{session_name}:#{session_attached}:#{session_created}:#{session_activity}']),
+                this.tmux(['list-windows', '-a', '-F', '#{session_id}:#{window_id}:#{window_index}:#{window_name}:#{window_active}']),
+                this.tmux(['list-panes', '-a', '-F', '#{session_id}:#{window_id}:#{pane_id}:#{pane_index}:#{pane_current_command}:#{pane_current_path}:#{pane_active}:#{pane_pid}'])
             ]);
             return this.parseTmuxData(sessionsOutput.stdout, windowsOutput.stdout, panesOutput.stdout);
         }
@@ -86,9 +89,10 @@ class TmuxService {
         const sessionsMap = new Map();
         if (sessionsData) {
             sessionsData.trim().split('\n').forEach(line => {
-                const [name, attached, created, activity] = line.split(':');
-                if (name) {
-                    sessionsMap.set(name, {
+                const [id, name, attached, created, activity] = line.split(':');
+                if (id) {
+                    sessionsMap.set(id, {
+                        id,
                         name,
                         isAttached: attached === '1',
                         created,
@@ -103,15 +107,17 @@ class TmuxService {
         if (panesData) {
             panesData.trim().split('\n').forEach(line => {
                 const parts = line.split(':');
-                if (parts.length >= 7) {
-                    const [sessionName, windowIndex, paneIndex, paneCommand, currentPath, isActive, pid] = parts;
-                    const key = `${sessionName}:${windowIndex}`;
-                    if (!panesByWindow.has(key)) {
-                        panesByWindow.set(key, []);
+                if (parts.length >= 8) {
+                    const [sessionId, windowId, paneId, paneIndex, paneCommand, currentPath, isActive, pid] = parts;
+                    if (!panesByWindow.has(windowId)) {
+                        panesByWindow.set(windowId, []);
                     }
-                    panesByWindow.get(key).push({
-                        sessionName,
-                        windowIndex,
+                    panesByWindow.get(windowId).push({
+                        id: paneId,
+                        sessionId,
+                        windowId,
+                        sessionName: '',
+                        windowIndex: '',
                         index: paneIndex,
                         command: paneCommand,
                         currentPath: currentPath || '~',
@@ -125,18 +131,19 @@ class TmuxService {
         const windowsBySession = new Map();
         if (windowsData) {
             windowsData.trim().split('\n').forEach(line => {
-                const [sessionName, windowIndex, windowName, isActive] = line.split(':');
-                if (sessionName && windowIndex) {
-                    const key = `${sessionName}:${windowIndex}`;
-                    if (!windowsBySession.has(sessionName)) {
-                        windowsBySession.set(sessionName, []);
+                const [sessionId, windowId, windowIndex, windowName, isActive] = line.split(':');
+                if (sessionId && windowId) {
+                    if (!windowsBySession.has(sessionId)) {
+                        windowsBySession.set(sessionId, []);
                     }
-                    windowsBySession.get(sessionName).push({
-                        sessionName,
+                    windowsBySession.get(sessionId).push({
+                        id: windowId,
+                        sessionId,
+                        sessionName: '',
                         index: windowIndex,
                         name: windowName,
                         isActive: isActive === '1',
-                        panes: panesByWindow.get(key) || []
+                        panes: panesByWindow.get(windowId) || []
                     });
                 }
             });
@@ -144,7 +151,15 @@ class TmuxService {
         // Combine data
         const sessions = [];
         sessionsMap.forEach(session => {
-            session.windows = windowsBySession.get(session.name) || [];
+            const windows = windowsBySession.get(session.id) || [];
+            windows.forEach(tmuxWindow => {
+                tmuxWindow.sessionName = session.name;
+                tmuxWindow.panes.forEach(pane => {
+                    pane.sessionName = session.name;
+                    pane.windowIndex = tmuxWindow.index;
+                });
+            });
+            session.windows = windows;
             sessions.push(session);
         });
         return sessions;
@@ -180,70 +195,12 @@ class TmuxService {
         this.clearCache();
         return this.getTmuxTree();
     }
-    // Legacy method for backward compatibility
-    async getTmuxTreeLegacy() {
-        try {
-            const [windowsOutput, panesOutput] = await Promise.all([
-                exec('tmux list-windows -a -F "#{session_name}:#{window_index}:#{window_name}"'),
-                exec('tmux list-panes -a -F "#{session_name}:#{window_index}:#{pane_index}:#{pane_current_command}"')
-            ]);
-            const panesByWindow = {};
-            if (panesOutput.stdout) {
-                panesOutput.stdout.trim().split('\n').forEach(line => {
-                    const [sessionName, windowIndex, paneIndex, paneCommand] = line.split(':');
-                    const key = `${sessionName}:${windowIndex}`;
-                    if (!panesByWindow[key]) {
-                        panesByWindow[key] = [];
-                    }
-                    panesByWindow[key].push({
-                        sessionName,
-                        windowIndex,
-                        index: paneIndex,
-                        command: paneCommand,
-                        currentPath: '~', // Legacy data doesn't have path
-                        isActive: false, // Legacy data doesn't have active status
-                        pid: 0 // Legacy data doesn't have pid
-                    });
-                });
-            }
-            const windowsBySession = {};
-            if (windowsOutput.stdout) {
-                windowsOutput.stdout.trim().split('\n').forEach(line => {
-                    const [sessionName, windowIndex, windowName] = line.split(':');
-                    const key = `${sessionName}:${windowIndex}`;
-                    if (!windowsBySession[sessionName]) {
-                        windowsBySession[sessionName] = [];
-                    }
-                    windowsBySession[sessionName].push({
-                        sessionName,
-                        index: windowIndex,
-                        name: windowName,
-                        isActive: false, // Legacy data doesn't have active status
-                        panes: panesByWindow[key] || []
-                    });
-                });
-            }
-            const sessions = Object.keys(windowsBySession).map(sessionName => ({
-                name: sessionName,
-                isAttached: false, // Legacy data doesn't have attached status
-                created: '', // Legacy data doesn't have created time
-                lastActivity: '', // Legacy data doesn't have activity time
-                windows: windowsBySession[sessionName]
-            }));
-            return sessions;
-        }
-        catch (error) {
-            const errorMessage = error instanceof Error ? error.message : String(error);
-            vscode.window.showWarningMessage(`Failed to get tmux data (legacy mode): ${errorMessage}`);
-            return [];
-        }
-    }
     async getSessions() {
         if (!await this.checkTmuxInstallation()) {
             return [];
         }
         try {
-            const { stdout } = await exec('tmux ls -F "#{session_name}"');
+            const { stdout } = await this.tmux(['list-sessions', '-F', '#{session_name}']);
             if (stdout && stdout.trim()) {
                 return stdout.trim().split('\n').filter(name => name.length > 0);
             }
@@ -257,40 +214,40 @@ class TmuxService {
             return [];
         }
     }
-    async renameSession(oldName, newName) {
+    async renameSession(session, newName) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux rename-session -t "${oldName}" "${newName}"`);
+            await this.tmux(['rename-session', '-t', session.id, newName]);
             this.clearCache(); // Clear cache after modification
-            vscode.window.showInformationMessage(`Session renamed from "${oldName}" to "${newName}"`);
+            vscode.window.showInformationMessage(`Session renamed from "${session.name}" to "${newName}"`);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            vscode.window.showErrorMessage(`Failed to rename session "${oldName}" to "${newName}": ${errorMessage}`);
+            vscode.window.showErrorMessage(`Failed to rename session "${session.name}" to "${newName}": ${errorMessage}`);
             throw error;
         }
     }
-    async renameWindow(sessionName, windowIndex, newName) {
+    async renameWindow(window, newName) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux rename-window -t "${sessionName}:${windowIndex}" "${newName}"`);
+            await this.tmux(['rename-window', '-t', window.id, newName]);
             this.clearCache(); // Clear cache after modification
-            vscode.window.showInformationMessage(`Window ${windowIndex} renamed to "${newName}"`);
+            vscode.window.showInformationMessage(`Window ${window.index} renamed to "${newName}"`);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('session not found')) {
-                vscode.window.showErrorMessage(`Session "${sessionName}" not found`);
+                vscode.window.showErrorMessage(`Session "${window.sessionName}" not found`);
             }
             else if (errorMessage.includes('window not found')) {
-                vscode.window.showErrorMessage(`Window ${windowIndex} not found in session "${sessionName}"`);
+                vscode.window.showErrorMessage(`Window ${window.index} not found in session "${window.sessionName}"`);
             }
             else {
-                vscode.window.showErrorMessage(`Failed to rename window ${windowIndex}: ${errorMessage}`);
+                vscode.window.showErrorMessage(`Failed to rename window ${window.index}: ${errorMessage}`);
             }
             throw error;
         }
@@ -300,9 +257,10 @@ class TmuxService {
             throw new Error('tmux is not installed');
         }
         try {
-            await exec(`tmux new-session -d -s "${sessionName}"`);
+            const { stdout } = await this.tmux(['new-session', '-d', '-P', '-F', '#{session_id}', '-s', sessionName]);
             this.clearCache(); // Clear cache after modification
             vscode.window.showInformationMessage(`Created new session "${sessionName}"`);
+            return stdout.trim();
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
@@ -315,112 +273,112 @@ class TmuxService {
             throw error;
         }
     }
-    async deleteSession(sessionName) {
+    async deleteSession(session) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux kill-session -t "${sessionName}"`);
+            await this.tmux(['kill-session', '-t', session.id]);
             this.clearCache(); // Clear cache after modification
-            vscode.window.showInformationMessage(`Deleted session "${sessionName}"`);
+            vscode.window.showInformationMessage(`Deleted session "${session.name}"`);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('session not found')) {
-                vscode.window.showWarningMessage(`Session "${sessionName}" not found`);
+                vscode.window.showWarningMessage(`Session "${session.name}" not found`);
             }
             else {
-                vscode.window.showErrorMessage(`Failed to delete session "${sessionName}": ${errorMessage}`);
+                vscode.window.showErrorMessage(`Failed to delete session "${session.name}": ${errorMessage}`);
             }
             throw error;
         }
     }
-    async killWindow(sessionName, windowIndex) {
+    async killWindow(window) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux kill-window -t "${sessionName}:${windowIndex}"`);
+            await this.tmux(['kill-window', '-t', window.id]);
             this.clearCache(); // Clear cache after modification
-            vscode.window.showInformationMessage(`Killed window ${windowIndex} in session "${sessionName}"`);
+            vscode.window.showInformationMessage(`Killed window ${window.index} in session "${window.sessionName}"`);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('window not found')) {
-                vscode.window.showWarningMessage(`Window ${windowIndex} not found in session "${sessionName}"`);
+                vscode.window.showWarningMessage(`Window ${window.index} not found in session "${window.sessionName}"`);
             }
             else {
-                vscode.window.showErrorMessage(`Failed to kill window ${windowIndex}: ${errorMessage}`);
+                vscode.window.showErrorMessage(`Failed to kill window ${window.index}: ${errorMessage}`);
             }
             throw error;
         }
     }
-    async killPane(sessionName, windowIndex, paneIndex) {
+    async killPane(pane) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux kill-pane -t "${sessionName}:${windowIndex}.${paneIndex}"`);
+            await this.tmux(['kill-pane', '-t', pane.id]);
             this.clearCache(); // Clear cache after modification
-            vscode.window.showInformationMessage(`Killed pane ${paneIndex} in window ${windowIndex}`);
+            vscode.window.showInformationMessage(`Killed pane ${pane.index} in window ${pane.windowIndex}`);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('pane not found')) {
-                vscode.window.showWarningMessage(`Pane ${paneIndex} not found in window ${windowIndex}`);
+                vscode.window.showWarningMessage(`Pane ${pane.index} not found in window ${pane.windowIndex}`);
             }
             else {
-                vscode.window.showErrorMessage(`Failed to kill pane ${paneIndex}: ${errorMessage}`);
+                vscode.window.showErrorMessage(`Failed to kill pane ${pane.index}: ${errorMessage}`);
             }
             throw error;
         }
     }
-    async selectWindow(sessionName, windowIndex) {
+    async selectWindow(windowId) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux select-window -t "${sessionName}:${windowIndex}"`);
+            await this.tmux(['select-window', '-t', windowId]);
         }
         catch (error) {
             // Don't show error message here, as it might be confusing if attach works.
             // But log it for debugging
-            console.warn(`Failed to select window ${windowIndex}:`, error);
+            console.warn(`Failed to select window ${windowId}:`, error);
         }
     }
-    async selectPane(sessionName, windowIndex, paneIndex) {
+    async selectPane(paneId) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux select-pane -t "${sessionName}:${windowIndex}.${paneIndex}"`);
+            await this.tmux(['select-pane', '-t', paneId]);
         }
         catch (error) {
             // Don't show error message here.
             // But log it for debugging
-            console.warn(`Failed to select pane ${paneIndex}:`, error);
+            console.warn(`Failed to select pane ${paneId}:`, error);
         }
     }
-    async newWindow(sessionName, windowName) {
+    async newWindow(session, windowName) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            let command = `tmux new-window -t "${sessionName}"`;
+            const args = ['new-window', '-t', session.id + ':'];
             if (windowName) {
-                command += ` -n "${windowName}"`;
+                args.push('-n', windowName);
             }
-            await exec(command);
+            await this.tmux(args);
             this.clearCache(); // Clear cache after modification
             const message = windowName
-                ? `Created new window "${windowName}" in session "${sessionName}"`
-                : `Created new window in session "${sessionName}"`;
+                ? `Created new window "${windowName}" in session "${session.name}"`
+                : `Created new window in session "${session.name}"`;
             vscode.window.showInformationMessage(message);
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('session not found')) {
-                vscode.window.showErrorMessage(`Session "${sessionName}" not found`);
+                vscode.window.showErrorMessage(`Session "${session.name}" not found`);
             }
             else {
                 vscode.window.showErrorMessage(`Failed to create new window: ${errorMessage}`);
@@ -428,12 +386,12 @@ class TmuxService {
             throw error;
         }
     }
-    async splitPane(targetPane, direction) {
+    async splitPane(pane, direction) {
         if (!await this.checkTmuxInstallation()) {
             return;
         }
         try {
-            await exec(`tmux split-window -t "${targetPane}" -${direction}`);
+            await this.tmux(['split-window', '-t', pane.id, direction === 'h' ? '-h' : '-v']);
             this.clearCache(); // Clear cache after modification
             const directionText = direction === 'h' ? 'horizontally' : 'vertically';
             vscode.window.showInformationMessage(`Split pane ${directionText}`);
@@ -441,7 +399,7 @@ class TmuxService {
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             if (errorMessage.includes('pane not found')) {
-                vscode.window.showErrorMessage(`Target pane ${targetPane} not found`);
+                vscode.window.showErrorMessage(`Target pane ${pane.sessionName}:${pane.windowIndex}.${pane.index} not found`);
             }
             else {
                 vscode.window.showErrorMessage(`Failed to split pane: ${errorMessage}`);

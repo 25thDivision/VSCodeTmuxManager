@@ -1,4 +1,7 @@
 export interface TmuxPane {
+    id: string;
+    sessionId: string;
+    windowId: string;
     sessionName: string;
     windowIndex: string;
     index: string;
@@ -9,6 +12,8 @@ export interface TmuxPane {
 }
 
 export interface TmuxWindow {
+    id: string;
+    sessionId: string;
     sessionName: string;
     index: string;
     name: string;
@@ -17,6 +22,7 @@ export interface TmuxWindow {
 }
 
 export interface TmuxSession {
+    id: string;
     name: string;
     isAttached: boolean;
     created: string;
