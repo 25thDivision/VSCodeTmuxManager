@@ -39,6 +39,13 @@ export class TmuxService {
         return this.cache !== null && (Date.now() - this.cache.timestamp) < this.CACHE_DURATION;
     }
 
+    // tmux reports a stopped server as "no server running", but when the socket file
+    // has never been created it reports "error connecting to <path> (No such file or directory)".
+    private isNoServerError(errorMessage: string): boolean {
+        return errorMessage.includes('no server running')
+            || (errorMessage.includes('error connecting to') && errorMessage.includes('No such file or directory'));
+    }
+
     private async getTmuxData(): Promise<TmuxSession[]> {
         try {
             const [sessionsOutput, windowsOutput, panesOutput] = await Promise.all([
@@ -50,7 +57,7 @@ export class TmuxService {
             return this.parseTmuxData(sessionsOutput.stdout, windowsOutput.stdout, panesOutput.stdout);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            if (errorMessage.includes('no server running')) {
+            if (this.isNoServerError(errorMessage)) {
                 // No tmux server running is not an error, just return empty array
                 return [];
             }
@@ -200,7 +207,7 @@ export class TmuxService {
             return [];
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
-            if (!errorMessage.includes('no server running')) {
+            if (!this.isNoServerError(errorMessage)) {
                 vscode.window.showWarningMessage(`Failed to get sessions: ${errorMessage}`);
             }
             return [];
